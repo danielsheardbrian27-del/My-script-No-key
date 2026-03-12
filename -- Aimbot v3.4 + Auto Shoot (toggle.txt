@@ -1,0 +1,204 @@
+-- Aimbot v3.4 + Auto Shoot (toggle on Q)
+-- Enemies ONLY aimbot (FOV limited + Infinite Distance)
+-- Detects bots the same as players
+-- Hotkeys:
+--   Right Shift → show/hide menu
+--   E           → toggle aimbot
+--   Q           → toggle auto-shoot
+--   T           → toggle tracers + info
+
+local Players          = game:GetService("Players")
+local RunService       = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local VirtualUser      = game:GetService("VirtualUser")
+local Camera           = workspace.CurrentCamera
+local LocalPlayer      = Players.LocalPlayer
+
+-- ━━━━━━━━━━━━━━━━━━━━━━━━━━ CONFIG ━━━━━━━━━━━━━━━━━━━━━━━━━━
+local AIMBOT_ENABLED_BY_DEFAULT    = false
+local AUTOSHOOT_ENABLED_BY_DEFAULT = false
+local TRACERS_ENABLED_BY_DEFAULT   = false
+
+local AIMBOT_SMOOTHNESS = 0.3
+
+local ENEMY_COLOR = Color3.fromRGB(255, 0, 0)
+
+local FOV_RADIUS    = 300
+local FOV_COLOR     = Color3.fromRGB(255, 255, 255)
+local FOV_THICKNESS = 2
+local FOV_VISIBLE   = true
+
+-- Auto-shoot settings
+local FIRE_DELAY    = 0.01          -- very fast – high ban risk
+local HOLD_MOUSE    = true          -- hold instead of click-click-click
+-- ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+local aimbotEnabled    = AIMBOT_ENABLED_BY_DEFAULT
+local autoshootEnabled = AUTOSHOOT_ENABLED_BY_DEFAULT
+local tracersEnabled   = TRACERS_ENABLED_BY_DEFAULT
+local menuVisible      = true
+
+local lastShotTime = 0
+
+-- FOV circle
+local fovCircle = Drawing.new("Circle")
+fovCircle.Thickness    = FOV_THICKNESS
+fovCircle.Color        = FOV_COLOR
+fovCircle.Radius       = FOV_RADIUS
+fovCircle.Filled       = false
+fovCircle.Transparency = 0.8
+fovCircle.Visible      = FOV_VISIBLE
+
+-- ──────────────────────── GUI ────────────────────────
+local sg = Instance.new("ScreenGui")
+sg.Name = "AimbotV34"
+sg.ResetOnSpawn = false
+sg.Parent = game:GetService("CoreGui")
+
+local frame = Instance.new("Frame", sg)
+frame.Size           = UDim2.new(0, 260, 0, 340)
+frame.Position       = UDim2.new(0.5, -130, 0.5, -170)
+frame.BackgroundColor3 = Color3.fromRGB(25, 25, 25)
+frame.BorderSizePixel = 0
+frame.Active         = true
+frame.Draggable      = true
+
+local title = Instance.new("TextLabel", frame)
+title.Size           = UDim2.new(1,0,0,32)
+title.BackgroundColor3 = Color3.fromRGB(0, 140, 255)
+title.Text           = "   Aimbot v3.4 + AutoShoot"
+title.TextColor3     = Color3.new(1,1,1)
+title.Font           = Enum.Font.SourceSansBold
+title.TextSize       = 22
+title.TextXAlignment = Enum.TextXAlignment.Left
+
+-- Aimbot toggle
+local btnAimbot = Instance.new("TextButton", frame)
+btnAimbot.Size           = UDim2.new(0.92,0,0,36)
+btnAimbot.Position       = UDim2.new(0.04,0,0,45)
+btnAimbot.BackgroundColor3 = Color3.fromRGB(45,45,45)
+btnAimbot.Text           = "Aimbot: OFF   [E]"
+btnAimbot.TextColor3     = Color3.new(1,1,1)
+btnAimbot.Font           = Enum.Font.SourceSansBold
+btnAimbot.TextSize       = 17
+
+-- AutoShoot toggle
+local btnAuto = Instance.new("TextButton", frame)
+btnAuto.Size           = UDim2.new(0.92,0,0,36)
+btnAuto.Position       = UDim2.new(0.04,0,0,90)
+btnAuto.BackgroundColor3 = Color3.fromRGB(45,45,45)
+btnAuto.Text           = "Auto Shoot: OFF   [Q]"
+btnAuto.TextColor3     = Color3.new(1,1,1)
+btnAuto.Font           = Enum.Font.SourceSansBold
+btnAuto.TextSize       = 17
+
+-- Tracers toggle
+local btnTracers = Instance.new("TextButton", frame)
+btnTracers.Size           = UDim2.new(0.92,0,0,36)
+btnTracers.Position       = UDim2.new(0.04,0,0,135)
+btnTracers.BackgroundColor3 = Color3.fromRGB(45,45,45)
+btnTracers.Text           = "Tracers + Info: OFF   [T]"
+btnTracers.TextColor3     = Color3.new(1,1,1)
+btnTracers.Font           = Enum.Font.SourceSansBold
+btnTracers.TextSize       = 17
+
+-- (add your other GUI buttons here: color picker, FOV +/-, close, etc.)
+
+-- Quick toggle functions
+local function updateAimbotButton()
+    btnAimbot.Text = "Aimbot: " .. (aimbotEnabled and "ON " or "OFF ") .. "  [E]"
+    btnAimbot.BackgroundColor3 = aimbotEnabled and Color3.fromRGB(0,180,60) or Color3.fromRGB(45,45,45)
+end
+
+local function updateAutoButton()
+    btnAuto.Text = "Auto Shoot: " .. (autoshootEnabled and "ON " or "OFF ") .. "  [Q]"
+    btnAuto.BackgroundColor3 = autoshootEnabled and Color3.fromRGB(220, 140, 0) or Color3.fromRGB(45,45,45)
+end
+
+local function updateTracersButton()
+    btnTracers.Text = "Tracers + Info: " .. (tracersEnabled and "ON " or "OFF ") .. "  [T]"
+    btnTracers.BackgroundColor3 = tracersEnabled and Color3.fromRGB(0,180,60) or Color3.fromRGB(45,45,45)
+end
+
+-- Initial update
+updateAimbotButton()
+updateAutoButton()
+updateTracersButton()
+
+-- GUI button clicks
+btnAimbot.MouseButton1Click:Connect(function()
+    aimbotEnabled = not aimbotEnabled
+    updateAimbotButton()
+end)
+
+btnAuto.MouseButton1Click:Connect(function()
+    autoshootEnabled = not autoshootEnabled
+    updateAutoButton()
+end)
+
+btnTracers.MouseButton1Click:Connect(function()
+    tracersEnabled = not tracersEnabled
+    updateTracersButton()
+end)
+
+-- ───────────────────── Hotkeys ─────────────────────
+UserInputService.InputBegan:Connect(function(input, gp)
+    if gp then return end
+
+    if input.KeyCode == Enum.KeyCode.E then
+        aimbotEnabled = not aimbotEnabled
+        updateAimbotButton()
+    elseif input.KeyCode == Enum.KeyCode.Q then
+        autoshootEnabled = not autoshootEnabled
+        updateAutoButton()
+    elseif input.KeyCode == Enum.KeyCode.T then
+        tracersEnabled = not tracersEnabled
+        updateTracersButton()
+    elseif input.KeyCode == Enum.KeyCode.RightShift then
+        sg.Enabled = not sg.Enabled
+    end
+end)
+
+-- ───────────────────── Main logic ─────────────────────
+RunService.RenderStepped:Connect(function()
+    fovCircle.Position = Vector2.new(Camera.ViewportSize.X/2, Camera.ViewportSize.Y/2)
+
+    local target = nil
+
+    if aimbotEnabled and LocalPlayer.Character then
+        target = GetClosestVisibleEnemyInFOV()   -- ← your original closest enemy function
+        if target and target.Character and target.Character:FindFirstChild("Head") then
+            local head = target.Character.Head
+            local cf = Camera.CFrame
+            Camera.CFrame = cf:Lerp(CFrame.lookAt(cf.Position, head.Position), AIMBOT_SMOOTHNESS)
+        end
+    end
+
+    -- Auto-shoot
+    if autoshootEnabled and aimbotEnabled and target then
+        local t = tick()
+        if t - lastShotTime >= FIRE_DELAY then
+            if HOLD_MOUSE then
+                VirtualUser:Button2Down(Vector2.new())
+            else
+                VirtualUser:Button2Click(Vector2.new())
+            end
+            lastShotTime = t
+        end
+    elseif HOLD_MOUSE then
+        VirtualUser:Button2Up(Vector2.new())
+    end
+
+    -- Your tracers / boxes / name / hp / distance drawing code here...
+    -- (keep your original PlayerDrawings loop)
+end)
+
+-- Release mouse when character is removed
+LocalPlayer.CharacterRemoving:Connect(function()
+    if HOLD_MOUSE then
+        VirtualUser:Button2Up(Vector2.new())
+    end
+end)
+
+print("Aimbot v3.4 + AutoShoot loaded")
+print("Hotkeys: E = Aimbot | Q = Auto Shoot | T = Tracers | Right Shift = Menu")
