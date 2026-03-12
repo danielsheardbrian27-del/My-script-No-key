@@ -1,0 +1,264 @@
+-- Aimbot v3.5 - Enemies only | FOV aim + tracers + info + auto-shoot (hold)
+-- Hotkeys: Right Shift = Menu | E = Aimbot toggle | Q = AutoShoot toggle | T = Tracers toggle
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local VirtualUser = game:GetService("VirtualUser")
+local Camera = workspace.CurrentCamera
+local LocalPlayer = Players.LocalPlayer
+
+-- ──────────────── SETTINGS ────────────────
+local AIMBOT_ENABLED_DEFAULT    = false
+local AUTOSHOOT_ENABLED_DEFAULT = false
+local TRACERS_ENABLED_DEFAULT   = false
+
+local AIMBOT_SMOOTHNESS = 0.25      -- 0.1 = snappy, 0.4 = smooth
+
+local ENEMY_COLOR = Color3.fromRGB(255, 80, 80)
+
+local FOV_RADIUS    = 320
+local FOV_VISIBLE   = true
+
+local FIRE_HOLD     = true          -- true = hold mouse button while target locked
+local SHOOT_BUTTON  = "Button1"     -- "Button1" = left click, "Button2" = right click
+
+-- ──────────────── VARIABLES ────────────────
+local aimbotEnabled    = AIMBOT_ENABLED_DEFAULT
+local autoshootEnabled = AUTOSHOOT_ENABLED_DEFAULT
+local tracersEnabled   = TRACERS_ENABLED_DEFAULT
+
+local fovCircle = Drawing.new("Circle")
+fovCircle.Thickness    = 2
+fovCircle.Color        = Color3.fromRGB(220,220,255)
+fovCircle.Radius       = FOV_RADIUS
+fovCircle.Filled       = false
+fovCircle.Transparency = 0.75
+fovCircle.Visible      = FOV_VISIBLE
+
+-- ──────────────── GUI ────────────────
+local sg = Instance.new("ScreenGui")
+sg.Name = "AimbotV35"
+sg.ResetOnSpawn = false
+sg.Parent = game:GetService("CoreGui")
+
+local frame = Instance.new("Frame", sg)
+frame.Size           = UDim2.new(0, 240, 0, 320)
+frame.Position       = UDim2.new(0.5, -120, 0.5, -160)
+frame.BackgroundColor3 = Color3.fromRGB(28, 28, 32)
+frame.BorderSizePixel = 0
+frame.Active         = true
+frame.Draggable      = true
+
+local title = Instance.new("TextLabel", frame)
+title.Size           = UDim2.new(1,0,0,34)
+title.BackgroundColor3 = Color3.fromRGB(0, 120, 255)
+title.Text           = "Aimbot v3.5"
+title.TextColor3     = Color3.new(1,1,1)
+title.Font           = Enum.Font.SourceSansBold
+title.TextSize       = 22
+
+-- Buttons
+local function makeButton(text, posY, callback)
+    local btn = Instance.new("TextButton")
+    btn.Size           = UDim2.new(0.92,0,0,38)
+    btn.Position       = UDim2.new(0.04,0,0,posY)
+    btn.BackgroundColor3 = Color3.fromRGB(45,45,52)
+    btn.Text           = text
+    btn.TextColor3     = Color3.new(1,1,1)
+    btn.Font           = Enum.Font.SourceSansSemibold
+    btn.TextSize       = 17
+    btn.Parent         = frame
+    btn.MouseButton1Click:Connect(callback)
+    return btn
+end
+
+local btnAimbot   = makeButton("Aimbot: OFF  [E]", 45, function()
+    aimbotEnabled = not aimbotEnabled
+    btnAimbot.Text = "Aimbot: " .. (aimbotEnabled and "ON" or "OFF") .. "  [E]"
+    btnAimbot.BackgroundColor3 = aimbotEnabled and Color3.fromRGB(60,180,80) or Color3.fromRGB(45,45,52)
+end)
+
+local btnAuto     = makeButton("AutoShoot: OFF  [Q]", 90, function()
+    autoshootEnabled = not autoshootEnabled
+    btnAuto.Text = "AutoShoot: " .. (autoshootEnabled and "ON" or "OFF") .. "  [Q]"
+    btnAuto.BackgroundColor3 = autoshootEnabled and Color3.fromRGB(220,140,0) or Color3.fromRGB(45,45,52)
+end)
+
+local btnTracers  = makeButton("Tracers+Info: OFF  [T]", 135, function()
+    tracersEnabled = not tracersEnabled
+    btnTracers.Text = "Tracers+Info: " .. (tracersEnabled and "ON" or "OFF") .. "  [T]"
+    btnTracers.BackgroundColor3 = tracersEnabled and Color3.fromRGB(60,180,80) or Color3.fromRGB(45,45,52)
+end)
+
+-- ──────────────── PLAYER DRAWINGS ────────────────
+local drawings = {}
+
+local function addPlayer(plr)
+    if plr == LocalPlayer then return end
+    local set = {}
+    set.tracer = Drawing.new("Line")
+    set.tracer.Thickness = 1.8
+    set.tracer.Transparency = 0.7
+    set.tracer.Visible = false
+
+    set.box = Drawing.new("Square")
+    set.box.Thickness = 1.4
+    set.box.Filled = false
+    set.box.Transparency = 0.85
+    set.box.Visible = false
+
+    set.name = Drawing.new("Text")
+    set.name.Size = 14
+    set.name.Outline = true
+    set.name.Center = true
+    set.name.Visible = false
+
+    set.hp = Drawing.new("Text")
+    set.hp.Size = 13
+    set.hp.Outline = true
+    set.hp.Center = true
+    set.hp.Visible = false
+
+    drawings[plr] = set
+end
+
+local function removePlayer(plr)
+    if drawings[plr] then
+        for _, obj in pairs(drawings[plr]) do obj:Remove() end
+        drawings[plr] = nil
+    end
+end
+
+for _, p in Players:GetPlayers() do addPlayer(p) end
+Players.PlayerAdded:Connect(addPlayer)
+Players.PlayerRemoving:Connect(removePlayer)
+
+-- ──────────────── HELPERS ────────────────
+local function isAlive(char)
+    local h = char and char:FindFirstChild("Humanoid")
+    return h and h.Health > 0
+end
+
+local function getClosestTarget()
+    local closest, minDist = nil, math.huge
+    local center = Vector2.new(Camera.ViewportSize.X/2, Camera.ViewportSize.Y/2)
+
+    for _, plr in Players:GetPlayers() do
+        if plr ~= LocalPlayer and plr.Character then
+            local head = plr.Character:FindFirstChild("Head")
+            local root = plr.Character:FindFirstChild("HumanoidRootPart")
+            if head and root and isAlive(plr.Character) then
+                local screen, onScreen = Camera:WorldToViewportPoint(head.Position)
+                if onScreen then
+                    local dist2d = (Vector2.new(screen.X, screen.Y) - center).Magnitude
+                    if dist2d < FOV_RADIUS then
+                        local dist3d = (root.Position - Camera.CFrame.Position).Magnitude
+                        if dist3d < minDist then
+                            minDist = dist3d
+                            closest = {player = plr, head = head, root = root}
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return closest
+end
+
+-- ──────────────── MAIN LOOP ────────────────
+RunService.RenderStepped:Connect(function()
+    fovCircle.Position = Vector2.new(Camera.ViewportSize.X/2, Camera.ViewportSize.Y/2)
+
+    local target = nil
+
+    if aimbotEnabled and LocalPlayer.Character and isAlive(LocalPlayer.Character) then
+        target = getClosestTarget()
+        if target then
+            local goal = CFrame.lookAt(Camera.CFrame.Position, target.head.Position)
+            Camera.CFrame = Camera.CFrame:Lerp(goal, AIMBOT_SMOOTHNESS)
+        end
+    end
+
+    -- Auto-shoot hold logic
+    if autoshootEnabled and aimbotEnabled and target then
+        VirtualUser[SHOOT_BUTTON .. "Down"](VirtualUser, Vector2.zero)
+    else
+        VirtualUser[SHOOT_BUTTON .. "Up"](VirtualUser, Vector2.zero)
+    end
+
+    -- Tracers & info
+    local bottom = Vector2.new(Camera.ViewportSize.X/2, Camera.ViewportSize.Y - 8)
+
+    for plr, set in pairs(drawings) do
+        if tracersEnabled and plr.Character and isAlive(plr.Character) then
+            local root = plr.Character:FindFirstChild("HumanoidRootPart")
+            if root then
+                local pos, vis = Camera:WorldToViewportPoint(root.Position)
+                if vis then
+                    local sp = Vector2.new(pos.X, pos.Y)
+
+                    set.tracer.From = bottom
+                    set.tracer.To   = sp
+                    set.tracer.Color = ENEMY_COLOR
+                    set.tracer.Visible = true
+
+                    set.box.Position = sp - Vector2.new(16,24)
+                    set.box.Size     = Vector2.new(32,48)
+                    set.box.Color    = ENEMY_COLOR
+                    set.box.Visible  = true
+
+                    local hum = plr.Character:FindFirstChildWhichIsA("Humanoid")
+                    local hp  = hum and math.floor(hum.Health + 0.5) or 0
+                    local max = hum and hum.MaxHealth or 100
+
+                    set.name.Text     = plr.Name
+                    set.name.Position = sp - Vector2.new(0, 36)
+                    set.name.Color    = ENEMY_COLOR
+                    set.name.Visible  = true
+
+                    set.hp.Text     = hp .. " / " .. max
+                    set.hp.Position = sp + Vector2.new(0, 28)
+                    set.hp.Color    = Color3.fromHSV((hp/max)*0.3, 0.9, 1)
+                    set.hp.Visible  = true
+                else
+                    for k,v in pairs(set) do v.Visible = false end
+                end
+            end
+        else
+            for k,v in pairs(set) do v.Visible = false end
+        end
+    end
+end)
+
+-- ──────────────── HOTKEYS ────────────────
+UserInputService.InputBegan:Connect(function(input, gp)
+    if gp then return end
+    local k = input.KeyCode
+
+    if k == Enum.KeyCode.E then
+        aimbotEnabled = not aimbotEnabled
+        btnAimbot.Text = "Aimbot: " .. (aimbotEnabled and "ON" or "OFF") .. "  [E]"
+        btnAimbot.BackgroundColor3 = aimbotEnabled and Color3.fromRGB(60,180,80) or Color3.fromRGB(45,45,52)
+    elseif k == Enum.KeyCode.Q then
+        autoshootEnabled = not autoshootEnabled
+        btnAuto.Text = "AutoShoot: " .. (autoshootEnabled and "ON" or "OFF") .. "  [Q]"
+        btnAuto.BackgroundColor3 = autoshootEnabled and Color3.fromRGB(220,140,0) or Color3.fromRGB(45,45,52)
+    elseif k == Enum.KeyCode.T then
+        tracersEnabled = not tracersEnabled
+        btnTracers.Text = "Tracers+Info: " .. (tracersEnabled and "ON" or "OFF") .. "  [T]"
+        btnTracers.BackgroundColor3 = tracersEnabled and Color3.fromRGB(60,180,80) or Color3.fromRGB(45,45,52)
+    elseif k == Enum.KeyCode.RightShift then
+        sg.Enabled = not sg.Enabled
+    end
+end)
+
+-- Cleanup on death/respawn
+LocalPlayer.CharacterAdded:Connect(function()
+    wait(0.5) -- small delay
+    VirtualUser.Button1Up(Vector2.zero)
+    VirtualUser.Button2Up(Vector2.zero)
+end)
+
+print("Aimbot v3.5 loaded")
+print("E = aimbot | Q = autoshoot (hold while locked) | T = tracers | Right Shift = menu")
